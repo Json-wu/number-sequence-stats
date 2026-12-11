@@ -8,7 +8,7 @@
 
 尚未验证：Linux Docker 镜像实际构建和容器启动（本机 Docker daemon 未运行）、服务器数据库连通性、ACR/SSH 权限、服务器实际同步任务。
 
-**当前 Git 仅跟踪 LICENSE，应用源码、Dockerfile 和 workflows 都未提交。必须先配置服务器和 Secrets，再将项目文件提交并推送 main；只推送当前已跟踪文件不会部署本轮站点。** `.env.local` 等真实凭证应继续忽略。
+项目源码、Dockerfile 和 workflows 现已提交，流水线已进入镜像推送阶段。后续 workflow 修正仍需提交并推送 `main`，新任务才会读取新配置；直接重跑旧失败任务会继续使用原提交。`.env.local` 等真实凭证应继续忽略。
 
 ## 一、提前准备的服务器能力
 
@@ -174,3 +174,22 @@ IMAGE_TAG=替换为旧的提交SHA docker compose up -d web
 - 部署脚本从实际端口映射读取端口，兼容 `.env` 中的 `APP_PORT`。
 - 移除部署过程中对全局未使用镜像的自动清理，保留回滚镜像。
 - GitHub 同步 workflow 增加并发控制，避免手动运行与定时任务同时执行。
+
+
+## 七、ACR 推送 OCI manifest 错误
+
+如果推送出现 `denied: unknown manifest class for application/vnd.oci.empty.v1+json`，表明目标仓库拒绝了该 OCI 配置类型。BuildKit 的 OCI 构建证明使用这一类型，见 [Docker attestations 说明](https://docs.docker.com/build/metadata/attestations/)。
+
+当前构建步骤采用以下兼容配置。`BUILDX_NO_DEFAULT_ATTESTATIONS` 阻止 Actions 在公开仓库上自动附加 provenance；输出使用 Docker v2 schema 2 和 gzip 层，不再生成带空 config 的 OCI image index：
+
+```yaml
+env:
+  BUILDX_NO_DEFAULT_ATTESTATIONS: "1"
+with:
+  platforms: linux/amd64
+  provenance: false
+  sbom: false
+  outputs: type=image,push=true,oci-mediatypes=false,compression=gzip,force-compression=true
+```
+
+`outputs` 已包含推送动作，保留 `latest` 与提交 SHA 两个标签，生产仍部署 `latest`。提交 workflow 变更并推送后启动新任务。配置语法已验证；实际 ACR 推送是否成功，以新任务结果为准。

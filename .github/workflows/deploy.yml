@@ -38,9 +38,17 @@ jobs:
 
       - name: Build and push
         uses: docker/build-push-action@v6
+        env:
+          # build-push-action enables provenance by default on a public repo.
+          # ACR personal edition rejects that attestation config.
+          BUILDX_NO_DEFAULT_ATTESTATIONS: "1"
         with:
           context: .
-          push: true
+          platforms: linux/amd64
+          provenance: false
+          sbom: false
+          # Docker v2 schema 2. Do not attach an OCI image index or empty config.
+          outputs: type=image,push=true,oci-mediatypes=false,compression=gzip,force-compression=true
           tags: |
             ${{ env.DOCKER_IMAGE }}:latest
             ${{ env.DOCKER_IMAGE }}:${{ github.sha }}
