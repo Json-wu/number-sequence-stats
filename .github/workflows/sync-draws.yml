@@ -1,0 +1,32 @@
+name: Sync draws
+
+# 每天北京时间 22:00 同步一次。cron 使用 UTC，14:00 UTC = 22:00 CST。
+# 当天没有新开奖时，写入结果不变。
+# 在服务器容器内执行。数据库通常只在内网或本机监听。
+
+on:
+  schedule:
+    - cron: "0 14 * * *"
+  workflow_dispatch:
+
+concurrency:
+  group: sync-draws
+  cancel-in-progress: false
+
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Sync on server via SSH
+        uses: appleboy/ssh-action@v1.2.2
+        with:
+          host: ${{ secrets.SSH_HOST }}
+          username: ${{ secrets.SSH_USER }}
+          key: ${{ secrets.SSH_PRIVATE_KEY }}
+          port: ${{ secrets.SSH_PORT || 22 }}
+          script_stop: true
+          command_timeout: 30m
+          script: |
+            set -euo pipefail
+            cd "${{ secrets.DEPLOY_PATH || '/root/workspace/git/number-sequence-stats' }}"
+            docker compose exec -T web npx tsx src/scripts/sync-daily.ts

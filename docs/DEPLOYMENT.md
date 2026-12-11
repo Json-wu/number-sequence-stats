@@ -1,0 +1,176 @@
+# 部署检查与服务器准备（2026-12-11）
+
+## 检查结论
+
+代码具备部署基础，可以进入服务器联调；当前不能标记为“生产部署已验证”。
+
+已通过：13 项模型/命中统计测试、独立 MongoDB 集成验证、Next.js 生产构建、Compose 静态配置和部署脚本语法检查。standalone 生产入口、首页及静态资源实测返回 200；数据库正常时 `/api/ready` 返回 200，数据库不可用时返回 503；部署脚本读取 Compose 实际发布端口；生产统一使用宿主机和容器端口 3003。
+
+尚未验证：Linux Docker 镜像实际构建和容器启动（本机 Docker daemon 未运行）、服务器数据库连通性、ACR/SSH 权限、服务器实际同步任务。
+
+**当前 Git 仅跟踪 LICENSE，应用源码、Dockerfile 和 workflows 都未提交。必须先配置服务器和 Secrets，再将项目文件提交并推送 main；只推送当前已跟踪文件不会部署本轮站点。** `.env.local` 等真实凭证应继续忽略。
+
+## 一、提前准备的服务器能力
+
+- Linux 服务器，能够运行与构建产物架构一致的 Docker 镜像。现有 Actions 使用 Ubuntu runner 的默认平台，未配置 ARM64 多平台构建；ARM 服务器需先调整构建平台。
+- Docker Engine 和 Docker Compose v2 或更高，Docker 服务开机启动。服务器只拉取镜像，不必安装 Node.js、npm 或项目源码。
+- `curl`，用于部署后的就绪检查；SSH 用户能够执行 `docker` 和 `docker compose`，并有部署目录写权限。
+- 数据持久化的 MongoDB；可复用现有实例。Redis 可选，未配置或不可用时统计回退数据库。
+- 宿主机反向代理和域名 HTTPS。站点容器只映射至宿主机 `127.0.0.1`，由反向代理对外提供访问。
+- 服务器能出站访问阿里云 ACR、`webapi.sporttery.cn`、`datachart.500.com`、`data.17500.cn` 的 HTTPS。GitHub runner 能通过 SSH 访问服务器。
+
+服务器先执行：
+
+```bash
+docker info
+docker compose version
+command -v curl
+docker network inspect bridge --format '{{(index .IPAM.Config 0).Gateway}}'
+```
+
+### 数据库地址是最容易出错的配置
+
+本地开发配置使用 `127.0.0.1:27018`，这是电脑上的端口转发，**不能复制到生产容器中**。当前转发还有握手超时，需要恢复后才能从本机读取原数据。
+
+已确认生产 MongoDB 地址为 `172.17.0.1:27017`，数据库名 `lottery_stats`。Redis 保留 `host.docker.internal` 映射；该映射指向 Docker 默认桥接网络的宿主机地址，见 [Docker 网络说明](https://docs.docker.com/compose/how-tos/networking/)。MongoDB/Redis 需监听容器可达的地址，仅绑定宿主机 `127.0.0.1` 时无法通过网桥访问。
+
+按服务器现状选择：
+
+- 数据库运行在宿主机：允许 MongoDB/Redis 监听实际 Docker 网桥可达的宿主机地址，配置应用认证和对应的内网访问范围；不用把数据库端口开放到公网。
+- 数据库也运行在 Docker：将网页与数据库加入同一个 Docker network，并以数据库服务名连接；需相应调整 Compose 的 networks。
+- 使用云数据库：填写容器可达的内网地址、认证及实例要求的 TLS 参数。
+
+现有数据使用的数据库名是 **`lottery_stats`**。若继续连接同一个实例和库，38,543 期记录及模型快照可以复用；若换新数据库，需要重新采集或迁移，不能只复制网页镜像。应用账号需要该数据库的 `readWrite` 权限，包含索引创建权限，见 [MongoDB 内置角色](https://www.mongodb.com/docs/manual/reference/built-in-roles/)。
+
+## 二、服务器目录与 .env
+
+默认目录：`/root/workspace/git/number-sequence-stats`。普通 SSH 用户应使用有权限的目录，并在 GitHub Secrets 设置相同的 `DEPLOY_PATH`。
+
+```text
+/root/workspace/git/number-sequence-stats/
+├── docker-compose.yml   # 来自 deploy/docker-compose.yml
+├── deploy.sh           # 来自 deploy/deploy.sh
+└── .env                # 仅保留在服务器
+```
+
+以 `.env.production.example` 为起点，设置以下内容：
+
+```dotenv
+# 下面是宿主机数据库场景。端口、认证必须符合服务器实际配置。
+MONGODB_URI=mongodb://172.17.0.1:27017/lottery_stats
+REDIS_URL=redis://host.docker.internal:6379
+APP_PORT=3003
+TZ=Asia/Shanghai
+MODEL_ADMIN_TOKEN=
+```
+
+- MongoDB 开启认证时，连接串填写应用账号、URL 编码后的密码和正确的 `authSource`。不要直接使用无认证示例。
+- Redis 开启认证时，填写实际认证连接串；不使用 Redis 时可以删除这一项。
+- `APP_PORT` 已按服务器要求固定为 3003，映射容器内的 3003 端口；反向代理指向 `127.0.0.1:3003`。
+- `MODEL_ADMIN_TOKEN` 至少 16 位；生成独立的生产密钥，不复用本地密钥。可用 `openssl rand -hex 32` 生成后填入。
+- `THIRD_PARTY_API_URL` 和 `THIRD_PARTY_API_KEY` 可不配；只有官方/500 页面和公开文本源都失败时才使用它们。
+
+```bash
+chmod 600 .env
+```
+
+不要把真实 `.env` 复制到 Git 或镜像构建目录中。
+
+## 三、GitHub 与 ACR
+
+先确认阿里云 ACR 中已有仓库：
+
+```text
+crpi-g5p50ww96ven4gi1.cn-shanghai.personal.cr.aliyuncs.com/aivelo/number-sequence-stats:latest
+```
+
+GitHub 仓库的 Settings → Secrets and variables → Actions 中配置：
+
+| Secret | 必需 | 内容 |
+| --- | --- | --- |
+| `ACR_USERNAME` | 是 | 对上述镜像仓库有推送、拉取权限的用户名 |
+| `ACR_PASSWORD` | 是 | ACR 密码 |
+| `SSH_HOST` | 是 | 服务器地址 |
+| `SSH_USER` | 是 | 部署用户，能使用 Docker 且可写部署目录 |
+| `SSH_PRIVATE_KEY` | 是 | 对应服务器 authorized_keys 的私钥全文 |
+| `SSH_PORT` | 否 | 默认 22 |
+| `DEPLOY_PATH` | 否 | 默认 `/root/workspace/git/number-sequence-stats` |
+
+先准备好 `.env`，再提交源码并推送 `main` 或手动执行 Deploy to Server。Actions 会构建、推送镜像、同步部署文件并使用 `latest` 启动。构建仍保留提交 SHA 标签，便于需要时回滚。未实际检查你的 GitHub Secrets 或服务器配置，因此这些项目不能视为已经完成。
+
+## 四、域名与反向代理
+
+将域名解析到服务器，开放网站使用的 80/443，在现有 Nginx/宝塔/Caddy 中启用 HTTPS，并反代到 `127.0.0.1:APP_PORT`。
+
+Nginx 的 location 示例（添加到实际域名的 HTTPS server 配置；按实际端口修改）：
+
+```nginx
+location / {
+    proxy_pass http://127.0.0.1:3003;
+    proxy_http_version 1.1;
+    proxy_set_header Host $http_host;
+    proxy_set_header X-Real-IP $remote_addr;
+    proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+    proxy_set_header X-Forwarded-Proto $scheme;
+    proxy_read_timeout 90s;
+    proxy_buffering off;
+}
+```
+
+保留请求的 Host 很重要：后台会比较 Origin 与 Host 以拒绝跨站写入。Nginx 默认会改写 Host，因此需要明确设置，见 [Nginx 代理文档](https://nginx.org/en/docs/http/ngx_http_proxy_module.html#proxy_set_header)。
+
+## 五、首次启动与验收
+
+Actions 部署后，进入部署目录：
+
+```bash
+docker compose ps
+docker compose logs --tail=80 web
+# 按实际 APP_PORT 修改以下端口
+curl -fsS http://127.0.0.1:3003/api/health
+curl -fsS http://127.0.0.1:3003/api/ready
+```
+
+- `/api/health`：网页进程存活。
+- `/api/ready`：MongoDB 连通且可读取开奖记录。数据库不可用时返回 503，部署脚本和容器健康检查以它为准。
+- `/api/ready` 不检查历史数据完整性、管理员密钥或采集源，因此还需执行下列验收。
+
+如果是新数据库，首次导入：
+
+```bash
+docker compose exec -T web npm run fetch:history -- --full
+docker compose exec -T web npm run model:cycle
+```
+
+复用已有数据库时先查看页面记录数，不必盲目重建或覆盖数据。
+
+手动验证最新同步链路：
+
+```bash
+docker compose exec -T web npm run sync:daily
+```
+
+最后在域名页面确认：八彩种记录和日期、模型候选、命中明细可读取；使用生产管理员密钥预览、保存规则与核验。保存规则会生成新版本，只在需要变更规则时执行。
+
+## 六、定时同步与长期运行
+
+当前 GitHub Actions 的 Sync draws 为 `0 14 * * *`，即北京时间每天 22:00，通过 SSH 在容器内执行 `sync:daily`。这个命令包含开奖采集、核验、反馈学习和下一期留档。服务器无需再重复配置 cron。
+
+必须将 workflow 提交到仓库默认分支并启用 Actions。GitHub 定时任务可能延迟或被跳过，不能视为严格准点的服务器定时器，见 [GitHub 调度限制](https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows#schedule)。对时效要求更高时，后续迁移到服务器 systemd timer，并只保留一个调度入口。
+
+当前 `--update` 只取最新一期，长时间停机后需要完整补采。生产前应确认 MongoDB 备份和恢复方式；Redis 仅缓存，不承担真实开奖或模型快照的持久化。
+
+容器 `unhealthy` 不等于自动重启；当前部署失败会返回错误，不会自动回滚。回滚可在部署目录使用已知可用的旧 SHA：
+
+```bash
+IMAGE_TAG=替换为旧的提交SHA docker compose up -d web
+```
+
+## 本轮修正
+
+- Docker 构建排除 `.next-dev` 与 TypeScript 增量缓存。
+- 镜像构建先运行 13 项回归测试，再执行生产构建。
+- 新增 MongoDB 就绪端点 `/api/ready`。
+- 部署脚本从实际端口映射读取端口，兼容 `.env` 中的 `APP_PORT`。
+- 移除部署过程中对全局未使用镜像的自动清理，保留回滚镜像。
+- GitHub 同步 workflow 增加并发控制，避免手动运行与定时任务同时执行。

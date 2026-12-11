@@ -1,0 +1,12 @@
+# 本机构建试验。正式部署使用 deploy/docker-compose.yml，从阿里云 ACR 拉取镜像。
+# MongoDB 与 Redis 不在这里启动。
+
+services:
+  web:
+    build: .
+    container_name: number-sequence-stats
+    env_file:
+      - .env
+    ports:
+      - "3003:3003"
+    restart: unless-stopped
