@@ -16,4 +16,5 @@ export type DrawDocument = DrawRecord & {
 
 export type FetchOptions = {
   latestOnly?: boolean;
+  timeoutMs?: number;
 };

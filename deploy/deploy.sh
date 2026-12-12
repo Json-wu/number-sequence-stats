@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# 服务器部署：登录 ACR → pull 镜像 → 启动网页容器
+# 服务器部署：登录 ACR → pull 镜像 → 启动网页与调度容器
 set -euo pipefail
 
 DEPLOY_DIR="${DEPLOY_DIR:-$(cd "$(dirname "$0")" && pwd)}"
@@ -26,7 +26,7 @@ if [[ -n "${ACR_USERNAME:-}" && -n "${ACR_PASSWORD:-}" ]]; then
   echo "${ACR_PASSWORD}" | docker login "${ACR_REGISTRY}" -u "${ACR_USERNAME}" --password-stdin
 fi
 
-echo "==> Pulling image and starting the web container"
+echo "==> Pulling image and starting web and scheduler containers"
 export IMAGE_TAG
 $COMPOSE pull
 $COMPOSE up -d --remove-orphans
@@ -51,6 +51,20 @@ done
 $COMPOSE ps
 
 if [[ "${app_ok}" -eq 1 ]]; then
+  echo "==> Waiting for scheduler heartbeat"
+  worker_ok=0
+  for _ in $(seq 1 30); do
+    if $COMPOSE exec -T worker node --import tsx src/scripts/sync-worker-health.ts >/dev/null 2>&1; then
+      worker_ok=1
+      break
+    fi
+    sleep 2
+  done
+  if [[ "$worker_ok" -ne 1 ]]; then
+    echo "ERROR: scheduler heartbeat check failed" >&2
+    $COMPOSE logs --tail=80 worker
+    exit 1
+  fi
   echo "==> Health check passed (web:${APP_PORT})"
   echo "==> Deploy finished at $(date -Iseconds)"
   exit 0

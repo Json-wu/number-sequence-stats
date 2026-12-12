@@ -1,12 +1,8 @@
 name: Sync draws
 
-# 每天北京时间 22:00 同步一次。cron 使用 UTC，14:00 UTC = 22:00 CST。
-# 当天没有新开奖时，写入结果不变。
-# 在服务器容器内执行。数据库通常只在内网或本机监听。
+# 仅用于人工补同步。自动调度由服务器常驻 worker 按彩种开奖时间执行。
 
 on:
-  schedule:
-    - cron: "0 14 * * *"
   workflow_dispatch:
 
 concurrency:

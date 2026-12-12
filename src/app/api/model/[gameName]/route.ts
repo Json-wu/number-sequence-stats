@@ -26,7 +26,7 @@ export async function POST(request:Request,{params}:Context){
       if(history.length<30)return Response.json({error:"当前彩种历史不足 30 期"},{status:422});
       if(body.action==="replay")return Response.json(replay(game,history,rules,60));
       const state=await readState(game);
-      return Response.json({...forecast(game,history,rules,state.multipliers,state.revision),sourceIssue:history.at(-1)?.issue});
+      return Response.json({...forecast(game,history,rules,state.multipliers,state.revision),sourceIssue:history.at(-1)?.issue,sourceDate:history.at(-1)?.date});
     }
     return Response.json({error:"未知模型操作"},{status:400});
   }catch(error){

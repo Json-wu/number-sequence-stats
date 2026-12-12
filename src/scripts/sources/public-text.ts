@@ -17,7 +17,7 @@ export function parsePublicText(game:GameName,text:string):DrawRecord[]{
  return dedupeByIssue(rows).records;
 }
 export async function fetchPublicText(game:GameName,options:FetchOptions={}):Promise<DrawRecord[]>{
- const text=await requestText(`https://data.17500.cn/${FILES[game]}_asc.txt`,{"User-Agent":"SequenceLab/1.0 public-draw-research"},30000);
+ const text=await requestText(`https://data.17500.cn/${FILES[game]}_asc.txt`,{"User-Agent":"SequenceLab/1.0 public-draw-research"},options.timeoutMs??30000);
  const rows=parsePublicText(game,text);if(!rows.length)throw new Error("公开历史文本未解析到有效记录");
  return options.latestOnly?pickLatest(rows):rows;
 }

@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {matchGroup} from "./engine";
-import {summarizeIssues,hitPercentage,type VerificationIssue} from "./verification";
+import {summarizeIssues,hitPercentage,hitRateSeries,type VerificationIssue} from "./verification";
 import type {PredictionGroup} from "../predictor";
 const group=(main:number[],special:number[]=[]):PredictionGroup=>({main,special,sum:0,span:0,oddEvenRatio:"",bigSmallRatio:""});
 test("hit highlights match positions for digits, including repeated numbers",()=>{
@@ -24,4 +24,15 @@ test("overall ratios use all predicted slots, not the unweighted mean of period 
  assert.equal(result.all.mainHits,4);assert.equal(result.all.mainSlots,9);assert.equal(hitPercentage(4,9),"44.44%");
  assert.equal(result.all.exactGroups,1);assert.equal(result.all.groups,3);assert.equal(result.all.exactPeriods,1);assert.equal(result.all.periods,2);
  assert.equal(result.verified.mainHits,3);assert.equal(result.verified.mainSlots,3);assert.equal(result.verified.periods,1);assert.equal(hitPercentage(0,0),"—");
+});
+
+test("hit-rate curves use all periods with weighted cumulative denominators and percent units",()=>{
+ const actual={issue:"1",date:"2026-01-01",main:[1,2,1],special:[]};
+ const base={sourceIssue:"0",revision:1,generatedAt:null,baselineAverage:0.6,verifiedBeforeDraw:true};
+ const a:VerificationIssue={...base,id:"a",actual,groups:[group([1,2,1])]};
+ const b:VerificationIssue={...base,id:"b",actual:{...actual,issue:"2",date:"2026-01-02"},groups:[group([1,1,2]),group([0,0,0])]};
+ const points=hitRateSeries("福采三弟",[b,a]);assert.deepEqual(points.map(p=>p.issue),["1","2"]);
+ assert.equal(points[0].mainRate,100);assert.equal(points[0].exactRate,100);
+ assert.ok(Math.abs(points[1].mainRate-100/6)<1e-9);assert.ok(Math.abs(points[1].cumulativeMainRate-400/9)<1e-9);
+ assert.ok(Math.abs(points[1].cumulativeExactRate-100/3)<1e-9);assert.equal(points[0].baselineRate,20);assert.equal(points[1].specialRate,null);
 });

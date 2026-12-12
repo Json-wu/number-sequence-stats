@@ -90,7 +90,7 @@ function safeDecode(value: string): string {
   }
 }
 
-async function fetchPrimary(
+export async function fetchPrimary(
   gameType: GameName,
   options: FetchOptions,
 ): Promise<DrawRecord[]> {
@@ -109,7 +109,7 @@ async function fetchPrimary(
   return fetchFucai3d(options);
 }
 
-async function fetchGame(
+export async function fetchGame(
   gameType: GameName,
   options: FetchOptions,
 ): Promise<DrawRecord[]> {

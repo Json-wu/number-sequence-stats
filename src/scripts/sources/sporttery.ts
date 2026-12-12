@@ -80,7 +80,7 @@ function buildPageUrl(gameNo: string, pageNo: number): string {
   return url.toString();
 }
 
-async function fetchPages(gameType: GameName, latestOnly: boolean): Promise<DrawRecord[]> {
+async function fetchPages(gameType: GameName, latestOnly: boolean, timeoutMs?: number): Promise<DrawRecord[]> {
   const gameNo = GAME_NO[gameType];
   if (!gameNo) {
     throw new Error(`[${gameType}] 没有对应的历史接口`);
@@ -100,6 +100,7 @@ async function fetchPages(gameType: GameName, latestOnly: boolean): Promise<Draw
       payload = await requestJson<HistoryResponse>(
         buildPageUrl(gameNo, pageNo),
         SPORTTERY_HEADERS,
+        timeoutMs,
       );
     } catch (error) {
       const reason = publicError(error);
@@ -158,7 +159,7 @@ export async function fetchSporttery(
   gameType: GameName,
   options?: FetchOptions,
 ): Promise<DrawRecord[]> {
-  return fetchPages(gameType, options?.latestOnly ?? false);
+  return fetchPages(gameType, options?.latestOnly ?? false, options?.timeoutMs);
 }
 
 export async function fetchAll(options?: FetchOptions): Promise<DrawRecord[]> {

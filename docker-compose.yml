@@ -10,3 +10,12 @@ services:
     ports:
       - "3003:3003"
     restart: unless-stopped
+
+  worker:
+    build: .
+    container_name: number-sequence-stats-worker
+    env_file:
+      - .env
+    command: ["./node_modules/.bin/tsx", "src/scripts/sync-worker.ts"]
+    restart: unless-stopped
+    stop_grace_period: 4m

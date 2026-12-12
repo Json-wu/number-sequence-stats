@@ -2,7 +2,7 @@ import { getDb } from "../mongodb";
 import type { GameName } from "../constants";
 import type { HistoryDraw } from "../predictor";
 import { DEFAULT_RULES, ENGINE_VERSION, INITIAL_MULTIPLIERS, forecast, learn, scoreGroups, validateRules, type Forecast, type ModelRules, type Score, type Weights } from "./engine";
-import { addIssueTotals, emptyHitTotals, type VerificationIssue, type VerificationPage } from "./verification";
+import { addIssueTotals, emptyHitTotals, hitRatePoint, type HitRatePoint, type VerificationIssue, type VerificationPage } from "./verification";
 
 export type RuleRevision = { revision:number; rules:ModelRules; createdAt:string };
 export type ModelState = { _id:string; revision:number; lockVersion:number; rules:ModelRules; multipliers:Weights; updates:number; processed:string[]; revisions:RuleRevision[]; updatedAt:string|null };
@@ -37,16 +37,17 @@ export async function saveRules(game:GameName, input:unknown, expectedRevision:n
 }
 export async function modelOverview(game:GameName) {
   const db=await getDb();
-  const [state,snapshots,total,verified]=await Promise.all([
+  const [state,snapshots,total,verified,historyCount]=await Promise.all([
     readState(game),
     db.collection<Snapshot>("model_predictions").find({gameType:game}).sort({sourceIssue:-1}).limit(60).toArray(),
     db.collection<Snapshot>("model_predictions").countDocuments({gameType:game,settlement:{$exists:true}}),
     db.collection<Snapshot>("model_predictions").countDocuments({gameType:game,"settlement.verifiedBeforeDraw":true}),
+    db.collection("draw_results").countDocuments({gameType:game}),
   ]);
   // Do not send the ever-growing idempotency ledger to the browser.
   const {processed: _processed,...publicState}=state;
   void _processed;
-  return {state:publicState,snapshots,total,verified};
+  return {state:publicState,snapshots,total,verified,historyCount};
 }
 export async function runModelCycle(game:GameName) {
   await ensureState(game);
@@ -88,12 +89,12 @@ function verificationIssue(snapshot:Snapshot):VerificationIssue {
 }
 export async function getVerificationHistory(game:GameName,page=1,verifiedOnly=false):Promise<VerificationPage> {
   const db=await getDb(),collection=db.collection<Snapshot>("model_predictions"),size=5;
-  const summary={all:emptyHitTotals(),verified:emptyHitTotals()};
+  const summary={all:emptyHitTotals(),verified:emptyHitTotals()},curve:HitRatePoint[]=[],cumulative=emptyHitTotals();
   // Stream minimal fields for ALL settled periods. Totals never depend on the
   // currently loaded page or the workbench's recent-snapshot limit.
-  const cursor=collection.find({gameType:game,settlement:{$exists:true}},{projection:{groups:1,sourceIssue:1,revision:1,generatedAt:1,settlement:1}});
-  for await(const snapshot of cursor){const issue=verificationIssue(snapshot);addIssueTotals(summary.all,game,issue);if(issue.verifiedBeforeDraw)addIssueTotals(summary.verified,game,issue);}
+  const cursor=collection.find({gameType:game,settlement:{$exists:true}},{projection:{groups:1,sourceIssue:1,revision:1,generatedAt:1,settlement:1}}).sort({"settlement.actual.date":1,"settlement.actual.issue":1});
+  for await(const snapshot of cursor){const issue=verificationIssue(snapshot);addIssueTotals(summary.all,game,issue);if(issue.verifiedBeforeDraw)addIssueTotals(summary.verified,game,issue);if(!verifiedOnly||issue.verifiedBeforeDraw)curve.push(hitRatePoint(game,issue,cumulative));}
   const total=verifiedOnly?summary.verified.periods:summary.all.periods,pageCount=Math.max(1,Math.ceil(total/size)),current=Math.min(Math.max(1,page),pageCount);
   const snapshots=await collection.find({gameType:game,settlement:{$exists:true},...(verifiedOnly?{"settlement.verifiedBeforeDraw":true}:{})},{projection:{groups:1,sourceIssue:1,revision:1,generatedAt:1,settlement:1}}).sort({"settlement.actual.issue":-1}).skip((current-1)*size).limit(size).toArray();
-  return {records:snapshots.map(verificationIssue),page:current,pageCount,total,summary};
+  return {records:snapshots.map(verificationIssue),page:current,pageCount,total,summary,curve};
 }

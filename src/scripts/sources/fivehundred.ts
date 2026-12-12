@@ -250,6 +250,7 @@ async function fetchHistoryPage(
   range: HistoryRange,
   latestOnly: boolean,
   parse: (html: string) => DrawRecord[],
+  timeoutMs?: number,
 ): Promise<DrawRecord[]> {
   console.log(
     `[${gameType}] 正在请求${latestOnly ? "最近开奖" : "历史页面"}`,
@@ -257,7 +258,7 @@ async function fetchHistoryPage(
 
   let html: string;
   try {
-    html = await requestText(buildPageUrl(page, range), HISTORY_PAGE_HEADERS);
+    html = await requestText(buildPageUrl(page, range), HISTORY_PAGE_HEADERS, timeoutMs);
   } catch (error) {
     const reason = publicError(error);
     throw new Error(`[${gameType}] 历史页面请求失败：${reason}`);
@@ -292,6 +293,7 @@ export async function fetchShuangseq(
     latestOnly ? recentShuangseqRange() : SHUANGSEQ_FULL_RANGE,
     latestOnly,
     parseShuangseqHtml,
+    options?.timeoutMs,
   );
 }
 
@@ -303,6 +305,7 @@ export async function fetchQilecai(options?: FetchOptions): Promise<DrawRecord[]
     latestOnly ? recentShuangseqRange() : QILECAI_FULL_RANGE,
     latestOnly,
     parseQilecaiHtml,
+    options?.timeoutMs,
   );
 }
 
@@ -314,6 +317,7 @@ export async function fetchKuaileba(options?: FetchOptions): Promise<DrawRecord[
     latestOnly ? recentKuailebaRange() : KUAILEBA_FULL_RANGE,
     latestOnly,
     parseKuailebaHtml,
+    options?.timeoutMs,
   );
 }
 
@@ -327,6 +331,7 @@ export async function fetchFucai3d(
     latestOnly ? recentFucai3dRange() : FUCAI3D_FULL_RANGE,
     latestOnly,
     parseFucai3dHtml,
+    options?.timeoutMs,
   );
 }
 

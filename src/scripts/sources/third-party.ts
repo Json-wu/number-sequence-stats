@@ -52,7 +52,7 @@ export async function fetchThirdParty(
     payload = await requestJson<RemotePayload>(url.toString(), {
       Accept: "application/json",
       Authorization: `Bearer ${apiKey}`,
-    });
+    }, options?.timeoutMs);
   } catch (error) {
     throw new Error(`[${gameType}] 第三方接口请求失败：${publicError(error)}`);
   }

@@ -4,7 +4,7 @@
 
 代码具备部署基础，可以进入服务器联调；当前不能标记为“生产部署已验证”。
 
-已通过：13 项模型/命中统计测试、独立 MongoDB 集成验证、Next.js 生产构建、Compose 静态配置和部署脚本语法检查。standalone 生产入口、首页及静态资源实测返回 200；数据库正常时 `/api/ready` 返回 200，数据库不可用时返回 503；部署脚本读取 Compose 实际发布端口；生产统一使用宿主机和容器端口 3003。
+已通过：17 项模型/命中统计测试、独立 MongoDB 集成验证、Next.js 生产构建、Compose 静态配置和部署脚本语法检查。standalone 生产入口、首页及静态资源实测返回 200；数据库正常时 `/api/ready` 返回 200，数据库不可用时返回 503；部署脚本读取 Compose 实际发布端口；生产统一使用宿主机和容器端口 3003。
 
 尚未验证：Linux Docker 镜像实际构建和容器启动（本机 Docker daemon 未运行）、服务器数据库连通性、ACR/SSH 权限、服务器实际同步任务。
 
@@ -154,11 +154,23 @@ docker compose exec -T web npm run sync:daily
 
 ## 六、定时同步与长期运行
 
-当前 GitHub Actions 的 Sync draws 为 `0 14 * * *`，即北京时间每天 22:00，通过 SSH 在容器内执行 `sync:daily`。这个命令包含开奖采集、核验、反馈学习和下一期留档。服务器无需再重复配置 cron。
+生产 Compose 现包含 `web` 和常驻 `worker`。worker 使用相同镜像和 `.env`，不开放端口；按彩种官方开奖时间独立运行。开奖后 1 分钟首次拉取，未取得目标开奖日期的有效号码时，每次尝试结束 60 秒后重试，不设最大尝试次数。结果入库后自动核验旧预测、更新模型权重、保存下一期候选。
 
-必须将 workflow 提交到仓库默认分支并启用 Actions。GitHub 定时任务可能延迟或被跳过，不能视为严格准点的服务器定时器，见 [GitHub 调度限制](https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows#schedule)。对时效要求更高时，后续迁移到服务器 systemd timer，并只保留一个调度入口。
+任务、每次重试时间与执行租约写入 MongoDB，进程/机器重启后恢复；历史不足时自动导入历史。单彩种顺序补偿停机期间缺失的开奖日期，多副本通过租约防止并发处理。2026–2027 年已按官方公告排除休市日，可用 `DRAW_EXTRA_CLOSED_DATES` 配置额外停开日期。后续年度的官方休市公告需要更新日历。
 
-当前 `--update` 只取最新一期，长时间停机后需要完整补采。生产前应确认 MongoDB 备份和恢复方式；Redis 仅缓存，不承担真实开奖或模型快照的持久化。
+GitHub Sync draws 已取消每天 22:00 的 schedule，仅保留人工触发补同步。不要再额外配置一分钟的 GitHub cron 或服务器 cron。
+
+升级后执行：
+
+```bash
+docker compose pull
+docker compose up -d --remove-orphans
+docker compose ps
+docker compose logs --tail=100 worker
+curl -fsS http://127.0.0.1:3003/api/scheduler
+```
+
+`/api/scheduler` 返回 worker 心跳、各彩种目标日期、尝试次数和下一次重试时间。首页和模型页也展示此状态。同步与命中率统计会自动刷新。更多细节见 [AUTOMATION.md](AUTOMATION.md)。
 
 容器 `unhealthy` 不等于自动重启；当前部署失败会返回错误，不会自动回滚。回滚可在部署目录使用已知可用的旧 SHA：
 
@@ -169,7 +181,7 @@ IMAGE_TAG=替换为旧的提交SHA docker compose up -d web
 ## 本轮修正
 
 - Docker 构建排除 `.next-dev` 与 TypeScript 增量缓存。
-- 镜像构建先运行 13 项回归测试，再执行生产构建。
+- 镜像构建先运行 17 项回归测试，再执行生产构建。
 - 新增 MongoDB 就绪端点 `/api/ready`。
 - 部署脚本从实际端口映射读取端口，兼容 `.env` 中的 `APP_PORT`。
 - 移除部署过程中对全局未使用镜像的自动清理，保留回滚镜像。

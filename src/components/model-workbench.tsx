@@ -1,5 +1,5 @@
 "use client";
-import {useState} from "react";
+import {useEffect,useState} from "react";
 import {GAME_CONFIG,GAME_LABELS,type GameName} from "@/lib/constants";
 import {DEFAULT_RULES,FACTORS,effectiveWeights,type Forecast,type ModelRules,type ReplayPoint} from "@/lib/model/engine";
 import type {ModelState,Snapshot} from "@/lib/model/store";
@@ -9,15 +9,21 @@ import {ModelPerformance} from "./model-performance";
 import {PredictionVerification} from "./prediction-verification";
 import type {VerificationPage} from "@/lib/model/verification";
 
-type Overview={state:Omit<ModelState,"processed">;snapshots:Snapshot[];total:number;verified:number};
+type Overview={state:Omit<ModelState,"processed">;snapshots:Snapshot[];total:number;verified:number;historyCount?:number};
 type Props={game:GameName;overview:Overview;initialPreview:Forecast|null;sourceIssue:string|null;sourceDate:string|null;historyCount:number;initialReplay:ReplayPoint[];initialVerification:VerificationPage;available:boolean;adminConfigured:boolean};
 const colors=["#118a77","#6eb6a1","#8b9fca","#b7a2d0","#d4b87a","#68899d"];
 export function ModelWorkbench({game,overview,initialPreview,sourceIssue,sourceDate,historyCount,initialReplay,initialVerification,available,adminConfigured}:Props){
-  const [data,setData]=useState(overview),[rules,setRules]=useState<ModelRules>(overview.state.rules),[preview,setPreview]=useState<Forecast|null>(null),[points,setPoints]=useState(initialReplay),[replayRules,setReplayRules]=useState(JSON.stringify(overview.state.rules)),[busy,setBusy]=useState(""),[message,setMessage]=useState(""),[error,setError]=useState(false),[token,setToken]=useState("");
-  const current=data.snapshots.find(s=>s.sourceIssue===sourceIssue),shown=preview??current??initialPreview,isSaved=!preview&&!!current,dirty=JSON.stringify(rules)!==JSON.stringify(data.state.rules),replayStale=replayRules!==JSON.stringify(rules);
+  const [data,setData]=useState(overview),[rules,setRules]=useState<ModelRules>(overview.state.rules),[preview,setPreview]=useState<(Forecast&{sourceIssue?:string;sourceDate?:string})|null>(null),[points,setPoints]=useState(initialReplay),[replayRules,setReplayRules]=useState(JSON.stringify(overview.state.rules)),[busy,setBusy]=useState(""),[message,setMessage]=useState(""),[error,setError]=useState(false),[token,setToken]=useState("");
+  const current=data.snapshots[0],displayIssue=preview?.sourceIssue??current?.sourceIssue??sourceIssue,displayDate=preview?.sourceDate??current?.sourceDate??sourceDate,shown=preview??current??initialPreview,isSaved=!preview&&!!current,dirty=JSON.stringify(rules)!==JSON.stringify(data.state.rules),replayStale=replayRules!==JSON.stringify(rules);
   const weights=effectiveWeights(rules,data.state.multipliers),modelAverage=points.length?points.reduce((s,p)=>s+p.model,0)/points.length:0,randomAverage=points.length?points.reduce((s,p)=>s+p.baseline,0)/points.length:0;
   const [verificationRefresh,setVerificationRefresh]=useState(0);
+  const [modelOnline,setModelOnline]=useState(available);
   const api=`/api/model/${encodeURIComponent(game)}`;
+  useEffect(()=>{
+    let active=true;
+    const timer=setInterval(()=>{if(busy)return;void fetch(api,{cache:"no-store"}).then(async response=>{if(!response.ok){if(active)setModelOnline(false);return;}const next=await response.json();if(active){setData(next);setModelOnline(true);}}).catch(()=>{});},60_000);
+    return()=>{active=false;clearInterval(timer);};
+  },[api,busy]);
   async function act(action:string){
     setBusy(action);setMessage("");setError(false);
     try{
@@ -34,21 +40,21 @@ export function ModelWorkbench({game,overview,initialPreview,sourceIssue,sourceD
   }
   function weight(id:typeof FACTORS[number]["id"],value:number){setRules({...rules,weights:{...rules.weights,[id]:value}});}
   return <>
-    {!available&&<div className="notice warning">模型数据库暂时不可用。请恢复连接后重新加载。</div>}
+    {!modelOnline&&<div className="notice warning">模型数据库暂时不可用，页面会每分钟重试读取。</div>}
     {message&&<div className={`toast ${error?"error":""}`} role="status">{message}</div>}
     <div className="metrics-grid">{[
-      {label:"历史数据覆盖",value:available?historyCount.toLocaleString("zh-CN"):"—",caption:`历史截止期 ${sourceIssue??"—"}`},
+      {label:"历史数据覆盖",value:modelOnline?(data.historyCount??historyCount).toLocaleString("zh-CN"):"—",caption:`历史截止期 ${displayIssue??"—"}`},
       {label:"当前规则版本",value:`v${data.state.revision}`,caption:"手动修改规则生成独立版本"},
       {label:"累计反馈学习",value:String(data.state.updates),caption:"只对已保存预测结算，每期一次"},
       {label:"提前留档核验",value:String(data.verified),caption:"在实际开奖日期之前保存的预测"},
     ].map(m=><article className="metric" key={m.label}><div className="metric-label">{m.label}</div><div className="metric-value">{m.value}</div><div className="metric-caption">{m.caption}</div></article>)}</div>
     <div className="model-columns"><div className="model-column-left">
-      <section className="panel" id="candidates"><div className="panel-header"><div><div className="eyebrow">NEXT DRAW / CANDIDATES</div><h2>下一实际开奖期 · {GAME_LABELS[game]}</h2><p>依据第 {sourceIssue??"—"} 期 · {sourceDate??"历史尚未导入"}</p></div><span className={`badge ${isSaved?"":"badge-warning"}`}>{isSaved?`已留档 · v${current.revision}`:"未留档预览"}</span></div>
-      {isSaved&&<p className="mb-5 text-xs leading-6 text-muted">保存于 {new Date(current.generatedAt).toLocaleString("zh-CN",{timeZone:"Asia/Shanghai",hour12:false})}（北京时间） · 刷新与修改规则不会覆盖此快照。</p>}
+      <section className="panel" id="candidates"><div className="panel-header"><div><div className="eyebrow">NEXT DRAW / CANDIDATES</div><h2>下一实际开奖期 · {GAME_LABELS[game]}</h2><p>依据第 {displayIssue??"—"} 期 · {displayDate??"历史尚未导入"}</p></div><span className={`badge ${isSaved?"":"badge-warning"}`}>{isSaved?`已留档 · v${current.revision}`:"未留档预览"}</span></div>
+      {isSaved&&<p className="mb-5 text-xs leading-6 text-muted">保存于 {new Date(current.generatedAt).toLocaleString("zh-CN",{timeZone:"Asia/Shanghai",hour12:false})}（北京时间） · 自动同步新一期后，本页每分钟更新候选；已保存快照不覆盖。</p>}
       {dirty&&<div className="notice warning">规则草稿已修改。点击“预览候选”查看草稿效果，保存后在后续尚未留档的预测中生效。</div>}
       {shown?<div className="prediction-grid">{shown.groups.map((g,i)=><article className="prediction-item" key={i}><div className="rank"><span>候选 {String(i+1).padStart(2,"0")}</span><span>因子加权采样</span></div><NumberRow main={g.main} special={g.special} size="sm" pad={GAME_CONFIG[game].mainMax>9}/><p>和值 {g.sum} · 奇偶 {g.oddEvenRatio} · 大小 {g.bigSmallRatio} · 跨度 {g.span}</p></article>)}</div>:<div className="empty-state"><Icon name="database"/>至少需要 30 期历史记录，导入后可生成候选。</div>}
       <p className="mt-5 text-xs leading-6 text-muted">候选顺序不代表中奖概率排序。模型权重与采样概率属于研究评分，尚未证明能提高中奖概率。</p></section>
-      <section className="panel" id="performance"><div className="panel-header"><div><h2>历史回放 · 模型与随机对照</h2><p>先预测 → 对照实际 → 更新权重 · 相同候选组数</p></div><button onClick={()=>act("replay")} className="btn btn-small" disabled={!!busy||!available||!sourceIssue}>{busy==="replay"?"回放中…":"运行回放"}</button></div>
+      <section className="panel" id="performance"><div className="panel-header"><div><h2>历史回放 · 模型与随机对照</h2><p>先预测 → 对照实际 → 更新权重 · 相同候选组数</p></div><button onClick={()=>act("replay")} className="btn btn-small" disabled={!!busy||!modelOnline||!displayIssue}>{busy==="replay"?"回放中…":"运行回放"}</button></div>
       {replayStale&&<div className="notice warning">下方结果来自上次回放规则。草稿已变化，运行回放后才能比较新规则。</div>}
       <div className="mini-metrics"><div>模型平均主号命中<strong>{points.length?modelAverage.toFixed(2):"—"}</strong>{points.length} 个回放样本</div><div>均匀随机平均命中<strong>{points.length?randomAverage.toFixed(2):"—"}</strong>相同组数与计分口径</div><div>平均命中差<strong style={{color:points.length&&modelAverage>=randomAverage?"var(--accent)":"var(--ink)"}}>{points.length?`${modelAverage>=randomAverage?"+":""}${(modelAverage-randomAverage).toFixed(2)}`:"—"}</strong>单次基线，非显著性结论</div></div>
       <div className="mb-2 flex items-center gap-5 text-xs text-muted"><span style={{color:"#209a85"}}>━ 模型候选</span><span>┄ 均匀随机</span></div><ModelPerformance points={points}/><p className="mt-4 text-xs leading-6 text-muted">每期指标为全部候选的平均主号命中数；{GAME_CONFIG[game].ordered?"按位置相同计分，重复数字保留。":"按主号集合交集计分。"}完全匹配 {points.filter(p=>p.exact).length} / {points.length} 期。历史回放与提前留档核验分别统计，不代表未来表现。</p></section>
@@ -58,8 +64,8 @@ export function ModelWorkbench({game,overview,initialPreview,sourceIssue,sourceD
       <div className="text-xs text-muted">当前草稿的有效权重</div><div className="contribution">{FACTORS.map((f,i)=><span key={f.id} style={{width:`${weights[f.id]*100}%`,background:colors[i]}} title={`${f.name} ${(weights[f.id]*100).toFixed(1)}%`}/>)}</div><div className="contribution-legend">{FACTORS.map((f,i)=><span key={f.id}><i style={{background:colors[i]}}/>{f.name} {(weights[f.id]*100).toFixed(0)}%</span>)}</div>
       <div className="factor-list mt-5">{FACTORS.map(f=><div className="factor-row" key={f.id}><label htmlFor={`factor-${f.id}`}><span>{f.name}</span><span className="factor-value">{rules.weights[f.id]} <span className="text-muted">× {data.state.multipliers[f.id].toFixed(2)}</span></span></label><p>{f.description}</p><input id={`factor-${f.id}`} type="range" min="0" max="100" step="5" value={rules.weights[f.id]} disabled={!!busy} onChange={e=>weight(f.id,Number(e.target.value))}/></div>)}</div>
       <fieldset disabled={!!busy} className="border-0 p-0"><div className="form-grid"><label><span className="field-label">观察窗口 / 期</span><select className="field w-full" value={rules.window} onChange={e=>setRules({...rules,window:Number(e.target.value)})}>{[30,60,100,200,300,500].map(n=><option key={n}>{n}</option>)}</select></label><label><span className="field-label">候选组数</span><select className="field w-full" value={rules.count} onChange={e=>setRules({...rules,count:Number(e.target.value)})}>{[1,5,10,20].map(n=><option key={n}>{n}</option>)}</select></label><label className="col-span-2"><span className="field-label">反馈学习率 · {rules.learningRate.toFixed(2)}</span><input className="w-full" aria-label="反馈学习率" type="range" min="0.01" max="0.30" step="0.01" value={rules.learningRate} onChange={e=>setRules({...rules,learningRate:Number(e.target.value)})}/></label></div><label className="flex items-center justify-between gap-3 text-xs"><span>开奖后自适应学习</span><input type="checkbox" checked={rules.adaptive} onChange={e=>setRules({...rules,adaptive:e.target.checked})}/></label></fieldset>
-      <div className="model-actions"><button className="btn" disabled={!!busy||!sourceIssue||!available} onClick={()=>act("preview")}>{busy==="preview"?"计算中…":"预览候选"}</button><button className="btn" disabled={!!busy} onClick={()=>{setRules(structuredClone(DEFAULT_RULES));setPreview(null);}}>默认规则</button></div>
-      <div className="mt-6 border-t border-line pt-5"><label><span className="field-label">管理员密钥</span><input className="field w-full" type="password" autoComplete="off" value={token} onChange={e=>setToken(e.target.value)} placeholder="保存规则和正式预测时验证"/></label><p className="mt-2 text-xs leading-6 text-muted">密钥只保留在当前页面内存中。{adminConfigured?"服务端已启用后台写入验证。":"后台写入未启用，请配置 MODEL_ADMIN_TOKEN。"}</p><div className="model-actions"><button className="btn" disabled={!!busy||!available||!adminConfigured||!token||!dirty} onClick={()=>act("save")}>{busy==="save"?"保存中…":"保存规则版本"}</button><button className="btn btn-primary" disabled={!!busy||!available||!sourceIssue||!adminConfigured||!token||dirty} onClick={()=>act("cycle")}>{busy==="cycle"?"更新中…":"核验并保存"}</button></div></div>
+      <div className="model-actions"><button className="btn" disabled={!!busy||!displayIssue||!modelOnline} onClick={()=>act("preview")}>{busy==="preview"?"计算中…":"预览候选"}</button><button className="btn" disabled={!!busy} onClick={()=>{setRules(structuredClone(DEFAULT_RULES));setPreview(null);}}>默认规则</button></div>
+      <div className="mt-6 border-t border-line pt-5"><label><span className="field-label">管理员密钥</span><input className="field w-full" type="password" autoComplete="off" value={token} onChange={e=>setToken(e.target.value)} placeholder="保存规则和正式预测时验证"/></label><p className="mt-2 text-xs leading-6 text-muted">密钥只保留在当前页面内存中。{adminConfigured?"服务端已启用后台写入验证。":"后台写入未启用，请配置 MODEL_ADMIN_TOKEN。"}</p><div className="model-actions"><button className="btn" disabled={!!busy||!modelOnline||!adminConfigured||!token||!dirty} onClick={()=>act("save")}>{busy==="save"?"保存中…":"保存规则版本"}</button><button className="btn btn-primary" disabled={!!busy||!modelOnline||!displayIssue||!adminConfigured||!token||dirty} onClick={()=>act("cycle")}>{busy==="cycle"?"更新中…":"核验并保存"}</button></div></div>
     </section><section className="side-panel"><h3>规则版本记录</h3>{data.state.revisions.length?data.state.revisions.slice().reverse().slice(0,5).map(v=><div className="status-row" key={v.revision}><span>规则 v{v.revision}</span><span>{new Date(v.createdAt).toLocaleDateString("zh-CN",{timeZone:"Asia/Shanghai"})}</span></div>):<p className="text-xs leading-6 text-muted">v1 为初始规则。首次手动保存后，将记录每个版本。</p>}<p className="mt-4 text-xs leading-6 text-muted">保存规则后，当前已留档快照继续使用原规则，直到下一期。</p></section>
     {shown&&<section className="side-panel"><h3>号码概率解释</h3><p className="mb-4 text-xs leading-6 text-muted">{isSaved?"已留档模型":"当前预览"}的号码抽样权重（非中奖概率）。无序彩种为首次抽取权重。</p>{shown.profiles.slice(0,4).map((p,i)=><div key={i} className="mb-4"><p className="mb-2 text-xs text-muted">{p.special?"特别号":p.position===null?"主号":`第 ${p.position+1} 位`}</p><div className="flex flex-wrap gap-2">{p.probabilities.map((prob,n)=>({n:n+p.min,prob})).sort((a,b)=>b.prob-a.prob).slice(0,4).map(x=><span key={x.n} className="badge badge-neutral">{x.n} · {(x.prob*100).toFixed(1)}%</span>)}</div></div>)}</section>}
     </aside></div>

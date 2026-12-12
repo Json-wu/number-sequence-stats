@@ -46,9 +46,10 @@ test("Mongo lifecycle: immutable snapshots, concurrent settlement, crash recover
   assert.equal(firstPage.total,10);assert.equal(firstPage.records.length,5);assert.equal(secondPage.records.length,5);
   assert.equal(firstPage.summary.all.mainSlots,allRows.reduce((sum,s)=>sum+s.groups.reduce((n,g)=>n+g.main.length,0),0));
   assert.deepEqual(firstPage.summary,secondPage.summary);
+  assert.equal(firstPage.curve.length,10);assert.deepEqual(firstPage.curve,secondPage.curve);
   assert.equal(new Set([...firstPage.records,...secondPage.records].map(r=>r.id)).size,10);
   const verifiedPage=await getVerificationHistory("福采三弟",1,true);
-  assert.equal(verifiedPage.total,5);assert.ok(verifiedPage.records.every(r=>r.verifiedBeforeDraw));
+  assert.equal(verifiedPage.curve.length,5);assert.equal(verifiedPage.total,5);assert.ok(verifiedPage.records.every(r=>r.verifiedBeforeDraw));
  }finally{
   if(testDb?.databaseName===database)await testDb.dropDatabase();
   await closeMongoClient();process.env.MONGODB_URI=original;
