@@ -170,7 +170,7 @@ docker compose logs --tail=100 worker
 curl -fsS http://127.0.0.1:3003/api/scheduler
 ```
 
-`/api/scheduler` 返回 worker 心跳、各彩种目标日期、尝试次数和下一次重试时间。首页和模型页也展示此状态。同步与命中率统计会自动刷新。更多细节见 [AUTOMATION.md](AUTOMATION.md)。
+`/api/scheduler` 返回 worker 心跳、各彩种目标日期、尝试次数和下一次重试时间。顶部“统计研究”左侧的状态圆点可点击查看调度详情。同步与命中率统计会自动刷新。更多细节见 [AUTOMATION.md](AUTOMATION.md)。
 
 容器 `unhealthy` 不等于自动重启；当前部署失败会返回错误，不会自动回滚。回滚可在部署目录使用已知可用的旧 SHA：
 
