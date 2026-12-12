@@ -12,7 +12,7 @@
     "sync:worker": "tsx src/scripts/sync-worker.ts",
     "backtest": "tsx src/scripts/backtest.ts",
     "model:cycle": "tsx src/scripts/model-cycle.ts",
-    "test": "tsx --test src/lib/model/engine.test.ts src/lib/model/verification.test.ts src/scripts/sources/public-text.test.ts src/lib/scheduler/scheduler.test.ts src/lib/analytics/validation.test.ts",
+    "test": "tsx --test src/lib/model/engine.test.ts src/lib/model/verification.test.ts src/scripts/sources/public-text.test.ts src/lib/scheduler/scheduler.test.ts src/lib/analytics/validation.test.ts src/lib/analytics/auth.test.ts",
     "test:integration": "MODEL_INTEGRATION_TEST=1 tsx --test src/lib/model/store.integration.test.ts src/lib/scheduler/scheduler.integration.test.ts src/lib/analytics/store.integration.test.ts"
   },
   "dependencies": {

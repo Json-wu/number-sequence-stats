@@ -62,12 +62,14 @@ REDIS_URL=redis://host.docker.internal:6379
 APP_PORT=3003
 TZ=Asia/Shanghai
 MODEL_ADMIN_TOKEN=
+ADMIN_PWD=
 ```
 
 - MongoDB 开启认证时，连接串填写应用账号、URL 编码后的密码和正确的 `authSource`。不要直接使用无认证示例。
 - Redis 开启认证时，填写实际认证连接串；不使用 Redis 时可以删除这一项。
 - `APP_PORT` 已按服务器要求固定为 3003，映射容器内的 3003 端口；反向代理指向 `127.0.0.1:3003`。
 - `MODEL_ADMIN_TOKEN` 至少 16 位；生成独立的生产密钥，不复用本地密钥。可用 `openssl rand -hex 32` 生成后填入。
+- `ADMIN_PWD` 为独立的日志查看密码，无固定长度要求，没有默认值。它与模型密钥分别配置；修改后重建 web 容器。
 - `THIRD_PARTY_API_URL` 和 `THIRD_PARTY_API_KEY` 可不配；只有官方/500 页面和公开文本源都失败时才使用它们。
 
 ```bash
@@ -119,7 +121,7 @@ location / {
 
 保留请求的 Host 很重要：后台会比较 Origin 与 Host 以拒绝跨站写入。Nginx 默认会改写 Host，因此需要明确设置，见 [Nginx 代理文档](https://nginx.org/en/docs/http/ngx_http_proxy_module.html#proxy_set_header)。
 
-访问日志依赖上述可信代理覆盖的 `X-Real-IP` 获取来源地址。新版本自动在现有 MongoDB 建立 `site_events` 集合与过期索引，默认保留 90 天，可通过 `.env` 中的 `ANALYTICS_RETENTION_DAYS` 调整。连点左上角 Logo 5 次并输入现有管理员密钥可查看日志；详见 [访问与点击日志](ANALYTICS.md)。
+访问日志依赖上述可信代理覆盖的 `X-Real-IP` 获取来源地址。新版本自动在现有 MongoDB 建立 `site_events` 集合与过期索引，默认保留 90 天，可通过 `.env` 中的 `ANALYTICS_RETENTION_DAYS` 调整。连点左上角 Logo 5 次并输入 `ADMIN_PWD` 配置的密码可查看日志；详见 [访问与点击日志](ANALYTICS.md)。
 
 ## 五、首次启动与验收
 
