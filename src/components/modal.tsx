@@ -2,7 +2,7 @@
 import {useEffect,useId,useRef,type ReactNode} from "react";
 import {createPortal} from "react-dom";
 
-export function Modal({open,onClose,title,description,children}:{open:boolean;onClose:()=>void;title:string;description?:string;children:ReactNode}){
+export function Modal({open,onClose,title,description,children,analyticsIgnore=false}:{open:boolean;onClose:()=>void;title:string;description?:string;children:ReactNode;analyticsIgnore?:boolean}){
  const ref=useRef<HTMLDialogElement>(null),titleId=useId(),descriptionId=useId();
  useEffect(()=>{
   if(!open)return;
@@ -13,7 +13,7 @@ export function Modal({open,onClose,title,description,children}:{open:boolean;on
   return()=>{dialog.close();document.body.style.overflow=previousOverflow;if(opener?.isConnected)opener.focus();};
  },[open]);
  if(!open)return null;
- return createPortal(<dialog ref={ref} className="app-dialog" aria-labelledby={titleId} aria-describedby={description?descriptionId:undefined} onCancel={event=>{event.preventDefault();onClose();}} onKeyDown={event=>{
+ return createPortal(<dialog ref={ref} className="app-dialog" data-analytics-ignore={analyticsIgnore?"true":undefined} aria-labelledby={titleId} aria-describedby={description?descriptionId:undefined} onCancel={event=>{event.preventDefault();onClose();}} onKeyDown={event=>{
   if(event.key!=="Tab")return;
   const items=Array.from(event.currentTarget.querySelectorAll<HTMLElement>('button:not(:disabled),a[href],input:not(:disabled),select:not(:disabled),textarea:not(:disabled),[tabindex="0"]')).filter(item=>item.getClientRects().length>0);
   const first=items[0],last=items[items.length-1];

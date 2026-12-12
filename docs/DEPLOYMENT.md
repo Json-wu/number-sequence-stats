@@ -119,6 +119,8 @@ location / {
 
 保留请求的 Host 很重要：后台会比较 Origin 与 Host 以拒绝跨站写入。Nginx 默认会改写 Host，因此需要明确设置，见 [Nginx 代理文档](https://nginx.org/en/docs/http/ngx_http_proxy_module.html#proxy_set_header)。
 
+访问日志依赖上述可信代理覆盖的 `X-Real-IP` 获取来源地址。新版本自动在现有 MongoDB 建立 `site_events` 集合与过期索引，默认保留 90 天，可通过 `.env` 中的 `ANALYTICS_RETENTION_DAYS` 调整。连点左上角 Logo 5 次并输入现有管理员密钥可查看日志；详见 [访问与点击日志](ANALYTICS.md)。
+
 ## 五、首次启动与验收
 
 Actions 部署后，进入部署目录：
