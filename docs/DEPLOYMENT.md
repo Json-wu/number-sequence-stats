@@ -209,3 +209,7 @@ with:
 ```
 
 `outputs` 已包含推送动作，保留 `latest` 与提交 SHA 两个标签，生产仍部署 `latest`。提交 workflow 变更并推送后启动新任务。配置语法已验证；实际 ACR 推送是否成功，以新任务结果为准。
+
+## 模型评估部署补充（2026-12-16）
+
+本轮新增模型比较与固定前瞻流程，需要同时更新 web 和 worker；沿用现有 MongoDB 与 MODEL_ADMIN_TOKEN，无新增环境变量。创建评估时自动建立索引，应用账号应保留 readWrite 和建索引权限。部署后进入彩种预测页“模型比较”，由管理员冻结计划，worker 才会开始积累对照记录。模型管理密钥和日志密码 ADMIN_PWD 继续分别使用。方法、集合和晋升口径见 [MODEL_EVALUATION.md](MODEL_EVALUATION.md)。

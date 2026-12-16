@@ -3,9 +3,11 @@ import type { GameName } from "../constants";
 import type { HistoryDraw } from "../predictor";
 import { DEFAULT_RULES, ENGINE_VERSION, INITIAL_MULTIPLIERS, forecast, learn, scoreGroups, validateRules, type Forecast, type ModelRules, type Score, type Weights } from "./engine";
 import { addIssueTotals, emptyHitTotals, hitRatePoint, type HitRatePoint, type VerificationIssue, type VerificationPage } from "./verification";
+import {advanceExperiments} from "./evaluation-store";
+import type {Deployment} from "./evaluation-types";
 
 export type RuleRevision = { revision:number; rules:ModelRules; createdAt:string };
-export type ModelState = { _id:string; revision:number; lockVersion:number; rules:ModelRules; multipliers:Weights; updates:number; processed:string[]; revisions:RuleRevision[]; updatedAt:string|null };
+export type ModelState = { _id:string; revision:number; lockVersion:number; rules:ModelRules; multipliers:Weights; updates:number; processed:string[]; revisions:RuleRevision[]; updatedAt:string|null;deployments?:Deployment[] };
 export type Snapshot = Forecast & { _id:string; gameType:GameName; sourceIssue:string; sourceDate:string; revision:number; rules:ModelRules; engine:string; generatedAt:string; settlement?:{ actual:HistoryDraw; model:Score; baseline:Score; verifiedBeforeDraw:boolean; settledAt:string } };
 export function initialState(game:GameName):ModelState {
   return {_id:game,revision:1,lockVersion:0,rules:structuredClone(DEFAULT_RULES),multipliers:{...INITIAL_MULTIPLIERS},updates:0,processed:[],revisions:[],updatedAt:null};
@@ -76,10 +78,11 @@ export async function runModelCycle(game:GameName) {
     settled+=updated.modifiedCount;
   }
   const latest=history[history.length-1], id=`${game}:${latest.issue}`;
-  if(await predictions.findOne({_id:id},{projection:{_id:1}}))return {settled,created:false,reason:"当前历史截止期已有快照，保持原记录"};
+  if(await predictions.findOne({_id:id},{projection:{_id:1}})){await advanceExperiments(game,history);return {settled,created:false,reason:"当前历史截止期已有快照，保持原记录"};}
   const state=await readState(game), result=forecast(game,history,state.rules,state.multipliers,state.revision);
   const snapshot:Snapshot={_id:id,gameType:game,sourceIssue:latest.issue,sourceDate:latest.date,revision:state.revision,rules:state.rules,engine:ENGINE_VERSION,generatedAt:new Date().toISOString(),...result};
   const inserted=await predictions.updateOne({_id:id},{$setOnInsert:snapshot},{upsert:true});
+  await advanceExperiments(game,history);
   return {settled,created:inserted.upsertedCount===1};
 }
 

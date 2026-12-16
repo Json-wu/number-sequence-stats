@@ -12,7 +12,7 @@ export const FACTORS = [
 ] as const;
 export type Factor = typeof FACTORS[number]["id"];
 export type Weights = Record<Factor, number>;
-export type ModelRules = { window: number; count: number; learningRate: number; adaptive: boolean; weights: Weights };
+export type ModelRules = { window: number; count: number; learningRate: number; adaptive: boolean; weights: Weights; uniformBlend?:number };
 export const DEFAULT_RULES: ModelRules = {
   window: 300, count: 10, learningRate: 0.08, adaptive: true,
   weights: { frequency: 30, trend: 20, omission: 15, parity: 10, size: 10, transition: 15 },
@@ -29,7 +29,8 @@ export function validateRules(input: unknown): ModelRules {
   if (typeof r.adaptive !== "boolean") throw new Error("自适应开关不正确");
   if (!r.weights || FACTORS.some(f => typeof r.weights[f.id] !== "number" || !Number.isFinite(r.weights[f.id]) || r.weights[f.id] < 0 || r.weights[f.id] > 100)) throw new Error("因子权重需要在 0–100 之间");
   if (FACTORS.every(f => r.weights[f.id] === 0)) throw new Error("至少启用一个因子");
-  return { window:r.window, count:r.count, learningRate:r.learningRate, adaptive:r.adaptive, weights: Object.fromEntries(FACTORS.map(f => [f.id, r.weights[f.id]])) as Weights };
+  if(r.uniformBlend!==undefined&&(!Number.isFinite(r.uniformBlend)||r.uniformBlend<0||r.uniformBlend>1))throw new Error("随机混合比例需要为 0–1");
+  return { window:r.window, count:r.count, learningRate:r.learningRate, adaptive:r.adaptive, weights: Object.fromEntries(FACTORS.map(f => [f.id, r.weights[f.id]])) as Weights,...(r.uniformBlend===undefined?{}:{uniformBlend:r.uniformBlend}) };
 }
 
 export function effectiveWeights(rules: ModelRules, multipliers: Weights): Weights {
@@ -97,17 +98,18 @@ function select(profile:PoolProfile, random:()=>number, excluded:Set<number>, un
   for(const entry of open){ticket-=entry.p;if(ticket<=0)return entry.n;}
   return open[open.length-1].n;
 }
-function candidates(game:GameName, profiles:PoolProfile[], count:number, seed:string, uniform=false):PredictionGroup[] {
+function candidates(game:GameName, profiles:PoolProfile[], count:number, seed:string, uniform=false,blend=0):PredictionGroup[] {
   const rule=GAME_CONFIG[game], random=seededRandom(seed), groups:PredictionGroup[]=[], seen=new Set<string>();
   for(let attempt=0;groups.length<count && attempt<10000;attempt++){
+    const useUniform=uniform||(blend>0&&random()<blend);
     const main:number[]=[],special:number[]=[];
     for(let pos=0;pos<rule.mainCount;pos++) {
       const p=profiles[rule.ordered?pos:0];
-      main.push(select(p,random,rule.ordered?new Set():new Set(main),uniform));
+      main.push(select(p,random,rule.ordered?new Set():new Set(main),useUniform));
     }
     if(!rule.ordered)main.sort((a,b)=>a-b);
     const specialProfile=profiles.find(p=>p.special);
-    for(let pos=0;pos<rule.specialCount && specialProfile;pos++) special.push(select(specialProfile,random,new Set([...special,...(game==="齐勒采"?main:[])]),uniform));
+    for(let pos=0;pos<rule.specialCount && specialProfile;pos++) special.push(select(specialProfile,random,new Set([...special,...(game==="齐勒采"?main:[])]),useUniform));
     special.sort((a,b)=>a-b);
     const key=main.join(",")+"|"+special.join(",");
     if(seen.has(key))continue;
@@ -117,14 +119,18 @@ function candidates(game:GameName, profiles:PoolProfile[], count:number, seed:st
   if(groups.length!==count)throw new Error("候选组合数量不足");
   return groups;
 }
-export function forecast(game:GameName, history:HistoryDraw[], rules:ModelRules=DEFAULT_RULES, multipliers:Weights=INITIAL_MULTIPLIERS, revision=1):Forecast {
+export function buildProfiles(game:GameName, history:HistoryDraw[], rules:ModelRules=DEFAULT_RULES, multipliers:Weights=INITIAL_MULTIPLIERS){
   validateRules(rules);
   if(history.length<30)throw new Error("至少需要 30 期历史记录才能生成模型候选");
   const weights=effectiveWeights(rules,multipliers), config=GAME_CONFIG[game];
   const profiles=config.ordered?Array.from({length:config.mainCount},(_,i)=>profile(game,history,rules,weights,false,i)):[profile(game,history,rules,weights,false,null)];
   if(config.specialCount)profiles.push(profile(game,history,rules,weights,true,null));
+  return {profiles,weights};
+}
+export function forecast(game:GameName, history:HistoryDraw[], rules:ModelRules=DEFAULT_RULES, multipliers:Weights=INITIAL_MULTIPLIERS, revision=1):Forecast {
+  const {profiles,weights}=buildProfiles(game,history,rules,multipliers);
   const seed=[ENGINE_VERSION,game,history.at(-1)?.issue,revision,JSON.stringify(rules),JSON.stringify(multipliers)].join("|");
-  return {groups:candidates(game,profiles,rules.count,seed),baseline:candidates(game,profiles,rules.count,seed+"|uniform",true),profiles,weights};
+  return {groups:candidates(game,profiles,rules.count,seed,false,rules.uniformBlend??0),baseline:candidates(game,profiles,rules.count,seed+"|uniform",true),profiles,weights};
 }
 export type Score = { bestMainHits:number; avgMainHits:number; exact:boolean; bestSpecialHits:number };
 export function matchGroup(game:GameName, group:PredictionGroup, actual:HistoryDraw) {
