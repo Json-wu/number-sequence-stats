@@ -1,6 +1,6 @@
 "use client";
 
-import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import type { BallColor, OmissionTable } from "@/lib/omission";
 
 const BALL_CLASS: Record<BallColor, string> = {
@@ -64,20 +64,63 @@ function borderPoint(
   return { x: cx + ux * distance, y: cy + uy * distance };
 }
 
-const LEAD_WIDTHS = [76, 40, 132];
-
 export function OmissionChart({
   table,
   showLine,
+  selectionKey,
+  selectionTitle,
 }: {
   table: OmissionTable;
   showLine: boolean;
+  selectionKey: string;
+  selectionTitle: string;
 }) {
   const sheetRef = useRef<HTMLDivElement>(null);
   const [lines, setLines] = useState<LineSegment[]>([]);
+  const [selected, setSelected] = useState<string[]>([]);
+  const [loaded, setLoaded] = useState(false);
+  const [copyMessage, setCopyMessage] = useState("");
   const leadCount = 3 + table.extraTitles.length;
-  const flatHeaders = table.groups.flatMap((group) => group.headers);
+  const columns = useMemo(() => table.groups.flatMap(group =>
+    group.headers.map(header => ({ id: `${group.id}:${header}`, header, group })),
+  ), [table.groups]);
+  const storageKey = `sequence:trend-selection:${selectionKey}`;
+  const selectedIds = useMemo(() => new Set(selected), [selected]);
+  const chosenGroups = table.groups.map(group => ({
+    ...group,
+    chosen: group.headers.filter(header => selectedIds.has(`${group.id}:${header}`)),
+  })).filter(group => group.chosen.length);
   const compact = table.groups.some((group) => group.headers.some((header) => header.length === 2));
+
+  useEffect(() => {
+    try {
+      const stored: unknown = JSON.parse(localStorage.getItem(storageKey) ?? "[]");
+      const allowed = new Set(columns.map(column => column.id));
+      const valid = Array.isArray(stored)
+        ? stored.filter((id): id is string => typeof id === "string" && allowed.has(id))
+        : [];
+      setSelected([...new Set(valid)]);
+    } catch {
+      setSelected([]);
+    }
+    setLoaded(true);
+  }, [storageKey, columns]);
+
+  useEffect(() => {
+    if (!loaded) return;
+    try { localStorage.setItem(storageKey, JSON.stringify(selected)); } catch {}
+  }, [loaded, selected, storageKey]);
+
+  function toggle(id: string) {
+    setSelected(previous => previous.includes(id) ? previous.filter(value => value !== id) : [...previous, id]);
+    setCopyMessage("");
+  }
+
+  async function copySelection() {
+    const text = [selectionTitle, ...chosenGroups.map(group => `${group.title}：${group.chosen.join(" ")}`)].join("\n");
+    try { await navigator.clipboard.writeText(text); setCopyMessage("已复制自选内容"); }
+    catch { setCopyMessage("复制失败，可直接选中下方内容复制"); }
+  }
 
   useLayoutEffect(() => {
     const sheet = sheetRef.current;
@@ -135,28 +178,30 @@ export function OmissionChart({
   }, [showLine, table]);
 
   return (
-    <div ref={sheetRef} className="relative mt-4 rounded-2xl border border-line bg-card">
-      <table className={`min-w-max border-collapse text-center text-ink ${compact ? "text-[11px]" : "text-[12px]"}`}>
-        <thead className="sticky top-[65px] z-[5]">
+    <>
+    <div className="omission-selection-hint">
+      <span>点击表头或底部号码可自选，再次点击取消。当前展示 {table.rows.length} 期。</span>
+      <a href="#trend-self-pick">跳到自主选号 ↓</a>
+    </div>
+    <div className="omission-scroll" role="region" aria-label="号码走势图（可滚动查看）" tabIndex={0}>
+    <div ref={sheetRef} className="omission-sheet relative mt-4 rounded-2xl border border-line bg-card">
+      <table className={`omission-table min-w-max border-collapse text-center text-ink ${compact ? "text-[11px]" : "text-[12px]"}`}>
+        <thead className="omission-head">
           <tr>
-            <StickyHead left={0} width={LEAD_WIDTHS[0] ?? 76} rowSpan={2}>
+            <StickyHead column={0} rowSpan={2}>
               期号
             </StickyHead>
-            <StickyHead left={LEAD_WIDTHS[0] ?? 76} width={LEAD_WIDTHS[1] ?? 40} rowSpan={2}>
+            <StickyHead column={1} rowSpan={2}>
               星期
             </StickyHead>
-            <StickyHead
-              left={(LEAD_WIDTHS[0] ?? 76) + (LEAD_WIDTHS[1] ?? 40)}
-              width={LEAD_WIDTHS[2] ?? 132}
-              rowSpan={2}
-            >
+            <StickyHead column={2} rowSpan={2}>
               开奖号
             </StickyHead>
             {table.extraTitles.map((title) => (
               <th
                 key={title}
                 rowSpan={2}
-                className="sticky top-[65px] z-[5] min-w-12 border border-line bg-background px-2 font-medium"
+                className="omission-heading omission-heading-extra min-w-12 border px-2 font-medium"
               >
                 {title}
               </th>
@@ -165,9 +210,10 @@ export function OmissionChart({
               <th
                 key={group.id}
                 colSpan={group.headers.length}
-                className="sticky top-[65px] z-[5] border border-line bg-background px-1 py-1 font-medium"
+                data-color={group.color}
+                className="omission-heading omission-group-heading border px-1 py-1 font-medium"
               >
-                {group.title}
+                <span className="omission-group-title">{group.title}</span>
               </th>
             ))}
           </tr>
@@ -176,7 +222,8 @@ export function OmissionChart({
               group.headers.map((header) => (
                 <th
                   key={`${group.id}-${header}`}
-                  className={`sticky top-[92px] z-[5] border border-line bg-background font-normal text-muted ${
+                  data-color={group.color}
+                  className={`omission-number-heading border ${selectedIds.has(`${group.id}:${header}`) ? "is-selected" : ""} ${
                     header.length > 2
                       ? "min-w-14 px-0.5 py-1"
                       : compact
@@ -184,7 +231,14 @@ export function OmissionChart({
                         : "min-w-7 px-0.5 py-1"
                   }`}
                 >
-                  {header}
+                  <button
+                    type="button"
+                    className="omission-number-choice"
+                    aria-label={`自选${group.title} ${header}`}
+                    aria-pressed={selectedIds.has(`${group.id}:${header}`)}
+                    onClick={() => toggle(`${group.id}:${header}`)}
+                    disabled={!loaded}
+                  >{header}</button>
                 </th>
               )),
             )}
@@ -193,21 +247,13 @@ export function OmissionChart({
         <tbody>
           {table.rows.map((row, rowIndex) => (
             <tr key={row.issue} className={rowIndex % 2 === 0 ? "bg-card" : "bg-background"}>
-              <StickyCell left={0} width={LEAD_WIDTHS[0] ?? 76} zebra={rowIndex % 2 === 1}>
+              <StickyCell column={0} zebra={rowIndex % 2 === 1}>
                 {row.issue}
               </StickyCell>
-              <StickyCell
-                left={LEAD_WIDTHS[0] ?? 76}
-                width={LEAD_WIDTHS[1] ?? 40}
-                zebra={rowIndex % 2 === 1}
-              >
+              <StickyCell column={1} zebra={rowIndex % 2 === 1}>
                 {row.weekday}
               </StickyCell>
-              <StickyCell
-                left={(LEAD_WIDTHS[0] ?? 76) + (LEAD_WIDTHS[1] ?? 40)}
-                width={LEAD_WIDTHS[2] ?? 132}
-                zebra={rowIndex % 2 === 1}
-              >
+              <StickyCell column={2} zebra={rowIndex % 2 === 1}>
                 <span className="font-medium tracking-wide">{row.result}</span>
               </StickyCell>
               {row.extras.map((value, index) => (
@@ -221,7 +267,7 @@ export function OmissionChart({
                   return (
                     <td
                       key={`${row.issue}-${spec?.id}-${cellIndex}`}
-                      className={`border-b border-r border-line ${compact ? "px-0 py-px" : "px-0.5 py-0.5"}`}
+                      className={`omission-data-cell border-b border-r border-line ${selectedIds.has(`${spec?.id}:${spec?.headers[cellIndex]}`) ? "is-selected" : ""} ${compact ? "px-0 py-px" : "px-0.5 py-0.5"}`}
                     >
                       {cell.hit ? (
                         <span
@@ -248,7 +294,7 @@ export function OmissionChart({
             </tr>
           ))}
         </tbody>
-        <tfoot>
+        <tfoot className="omission-footer">
           {table.summaries.map((summary) => (
             <tr key={summary.label} className="bg-background font-medium">
               <td
@@ -259,14 +305,31 @@ export function OmissionChart({
               </td>
               {summary.values.map((value, index) => (
                 <td
-                  key={`${summary.label}-${flatHeaders[index] ?? index}-${index}`}
-                  className="border-t border-r border-line px-0.5 py-1 text-muted"
+                  key={`${summary.label}-${columns[index]?.id ?? index}`}
+                  className={`omission-stat-cell border-t border-r border-line px-0.5 py-1 ${selectedIds.has(columns[index]?.id ?? "") ? "is-selected" : ""}`}
                 >
                   {value}
                 </td>
               ))}
             </tr>
           ))}
+          <tr className="omission-pick-row" id="trend-self-pick">
+            <th colSpan={leadCount} scope="row" className="omission-pick-label sticky left-0 z-[3] border px-2 text-left">
+              自主选号<span>点击选中 / 再次取消</span>
+            </th>
+            {columns.map(column => (
+              <td key={column.id} data-color={column.group.color} className={`omission-pick-cell border px-0.5 py-2 ${selectedIds.has(column.id) ? "is-selected" : ""}`}>
+                <button
+                  type="button"
+                  className="omission-number-choice"
+                  aria-label={`底部自选${column.group.title} ${column.header}`}
+                  aria-pressed={selectedIds.has(column.id)}
+                  onClick={() => toggle(column.id)}
+                  disabled={!loaded}
+                >{column.header}</button>
+              </td>
+            ))}
+          </tr>
         </tfoot>
       </table>
       {showLine && lines.length > 0 ? (
@@ -286,25 +349,63 @@ export function OmissionChart({
         </svg>
       ) : null}
     </div>
+    </div>
+    <section className="omission-selection" aria-label="自主选号汇总">
+      <div className="omission-selection-heading">
+        <div>
+          <strong>我的自选</strong>
+          <span role="status">{selected.length ? `已选 ${selected.length} 项` : "尚未选择号码"}</span>
+        </div>
+        <div>
+          <button type="button" className="btn btn-small" disabled={!selected.length} onClick={() => {
+            setSelected([]);
+            setCopyMessage("");
+          }}>清空自选</button>
+          <button type="button" className="btn btn-small btn-primary" disabled={!selected.length} onClick={() => void copySelection()}>复制自选</button>
+        </div>
+      </div>
+      {chosenGroups.length ? (
+        <div className="omission-chosen-groups">
+          {chosenGroups.map(group => (
+            <div key={group.id}>
+              <span>{group.title}</span>
+              <div>
+                {group.chosen.map(header => (
+                  <button
+                    type="button"
+                    key={header}
+                    data-color={group.color}
+                    className="omission-chosen-number"
+                    aria-label={`取消自选${group.title} ${header}`}
+                    onClick={() => toggle(`${group.id}:${header}`)}
+                  >{header}<small aria-hidden="true">×</small></button>
+                ))}
+              </div>
+            </div>
+          ))}
+        </div>
+      ) : <p>参考上方走势与统计，点击号码开始自选。</p>}
+      <p className="omission-selection-note">自选按彩种、走势类型及位置保存于当前浏览器，刷新后保留。</p>
+      <span className="omission-copy-message" role="status">{copyMessage}</span>
+    </section>
+    </>
   );
 }
 
 function StickyHead({
-  left,
-  width,
+  column,
   rowSpan,
   children,
 }: {
-  left: number;
-  width: number;
+  column: 0 | 1 | 2;
   rowSpan: number;
   children: string;
 }) {
   return (
     <th
       rowSpan={rowSpan}
-      style={{ left, minWidth: width }}
-      className="sticky top-[65px] z-[6] border border-line bg-background px-2 py-1 font-medium"
+      data-lead={column}
+      className="omission-heading omission-leading-heading border px-2 py-1 font-medium"
     >
       {children}
     </th>
@@ -312,20 +413,18 @@ function StickyHead({
 }
 
 function StickyCell({
-  left,
-  width,
+  column,
   zebra,
   children,
 }: {
-  left: number;
-  width: number;
+  column: 0 | 1 | 2;
   zebra: boolean;
   children: ReactNode;
 }) {
   return (
     <td
-      style={{ left, minWidth: width }}
-      className={`sticky z-[4] border border-line px-2 py-1 ${zebra ? "bg-background" : "bg-card"}`}
+      data-lead={column}
+      className={`omission-leading-cell sticky z-[4] border border-line px-2 py-1 ${zebra ? "bg-background" : "bg-card"}`}
     >
       {children}
     </td>
