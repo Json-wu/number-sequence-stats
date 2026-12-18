@@ -53,6 +53,6 @@ test("evaluation Mongo: immutable protocols, automatic prospective feedback, cra
   const event=state.deployments!.at(-1)!;await deployExperiment(game,event.id,state.revision,history,true);state=await readState(game);assert.deepEqual(state.rules,before.rules);assert.deepEqual(state.multipliers,before.multipliers);assert.deepEqual(state.processed,before.processed);assert.equal(state.deployments!.at(-1)!.action,"rollback");
   await assert.rejects(deployExperiment(game,event.id,state.revision,history,true),/只有当前/);
   await archiveExperiment(game,second.id);
-  await db.collection("model_evaluation_slots").updateOne({_id:game},{$set:{experimentId:"interrupted-reservation",reservedAt:new Date(Date.now()-240_000)}});assert.equal((await evaluationOverview(game,history,state)).activeId,null);
+  await db.collection<{_id:string;experimentId?:string;reservedAt?:Date}>("model_evaluation_slots").updateOne({_id:game},{$set:{experimentId:"interrupted-reservation",reservedAt:new Date(Date.now()-240_000)}});assert.equal((await evaluationOverview(game,history,state)).activeId,null);
  }finally{if(db?.databaseName===database)await db.dropDatabase();await closeMongoClient();if(original===undefined)delete process.env.MONGODB_URI;else process.env.MONGODB_URI=original;}
 });

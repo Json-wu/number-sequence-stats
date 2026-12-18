@@ -213,3 +213,7 @@ with:
 ## 模型评估部署补充（2026-12-16）
 
 本轮新增模型比较与固定前瞻流程，需要同时更新 web 和 worker；沿用现有 MongoDB 与 MODEL_ADMIN_TOKEN，无新增环境变量。创建评估时自动建立索引，应用账号应保留 readWrite 和建索引权限。部署后进入彩种预测页“模型比较”，由管理员冻结计划，worker 才会开始积累对照记录。模型管理密钥和日志密码 ADMIN_PWD 继续分别使用。方法、集合和晋升口径见 [MODEL_EVALUATION.md](MODEL_EVALUATION.md)。
+
+## 首页曲线与喜报部署补充（2026-12-18）
+
+全彩种命中率曲线与命中喜报沿用 `model_predictions` 的真实留档，不需要迁移数据、新建集合或增加环境变量。更新镜像后检查首页曲线和 `/api/model/hit-rates`；`/api/model/celebrations` 在没有最近三天合格留档时返回空列表属于正常情况，不应补入模拟喜报。端口 3003、MongoDB 地址及两套管理员凭证配置保持现有值。
